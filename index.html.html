@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chasing the Target</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#14102b">
+<style>
+:root{--bg:#14102b;--ink:#fff4d6;--hot:#ff4f2e;--gold:#ffc83d;--mint:#35e0a1}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;overflow:hidden;touch-action:none}
+canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;top:env(safe-area-inset-top,0);left:0;right:0;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;font-weight:800;font-size:18px;pointer-events:none}
+#bar{position:fixed;top:calc(env(safe-area-inset-top,0px) + 46px);left:14px;right:14px;height:12px;border-radius:8px;background:#ffffff22;overflow:hidden;pointer-events:none}
+#fill{height:100%;width:0;background:linear-gradient(90deg,var(--hot),var(--gold));transition:width .15s}
+#taunt{position:fixed;top:30%;left:0;right:0;text-align:center;font-size:22px;font-weight:900;color:var(--gold);opacity:0;pointer-events:none;padding:0 20px}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:28px;background:#14102bee;gap:14px}
+.screen h1{font-size:44px;line-height:1;margin:0;color:var(--gold);letter-spacing:-1px;text-transform:uppercase}
+.screen p{margin:0;max-width:340px;font-size:17px;line-height:1.4}
+.big{font-size:56px}
+button{font:inherit;font-weight:900;font-size:20px;background:var(--hot);color:#fff;border:0;border-radius:14px;padding:14px 32px;box-shadow:0 5px 0 #a82a12}
+button:active{transform:translateY(4px);box-shadow:0 1px 0 #a82a12}
+.hide{display:none}
+#reward{background:#fff4d6;color:#14102b;border-radius:16px;padding:16px 18px;font-size:19px;font-weight:800;max-width:340px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><span id="time">60</span><span id="lvl"></span><span id="score">0</span></div>
+<div id="bar"><div id="fill"></div></div>
+<div id="taunt"></div>
+
+<div class="screen" id="start">
+  <div class="big">🏍️🎯</div>
+  <h1>Chasing the Target</h1>
+  <p id="intro"></p>
+  <p>Tap left / right side, or swipe, to switch lanes. Grab the food, dodge the chaos. Fill the chase meter in 60 seconds.</p>
+  <button id="go">Start</button>
+</div>
+
+<div class="screen hide" id="end">
+  <div class="big" id="endEmoji"></div>
+  <h1 id="endTitle"></h1>
+  <p id="endText"></p>
+  <div id="reward" class="hide"></div>
+  <button id="again">Go again</button>
+</div>
+
+<script>
+/* ============ EDIT THESE ============ */
+const CONFIG = {
+  names: ["Abhi","BBG","Poopeda","HB","Bro"],  // nicknames, picked at random (add more!)
+  age: 20,
+  bike: "AADHYA",
+  dishes: ["shawarma","biryani","butter chicken"],
+  spots: ["Sinhgad","Tung","Visapur"],
+  jokes: [                     // shown when he hits an obstacle. {name} {spot} {dish} are random
+    "{name}, even AADHYA wouldn't crash like that",
+    "Skill issue, {name}. Happy birthday anyway",
+    "{name}: should have stayed on the pot \ud83d\ude12",
+    "Stack overflow: too many crashes, {name}",
+    "Null pointer: {name}'s reflexes not found",
+    "Reflexes running in O(n\u00b2), {name}",
+    "Binary search can't find your brain, {name}",
+    "{name}, you climbed {spot} but not this?",
+    "Linked list broken. So is your streak, {name}",
+    "{name}, {dish} is getting cold!"
+  ],
+  reward: "HAPPY BIRTHDAY {name}! You're 20 now. First round of {dish} is on me.",
+  wish: "Wishing you a year of fast rides on AADHYA, more treks, and zero stack overflows."
+};
+/* ==================================== */
+const $=id=>document.getElementById(id);
+const nick=()=>CONFIG.names[Math.floor(Math.random()*CONFIG.names.length)];
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const fmt=t=>t.replace(/\{name\}/g,nick()).replace(/\{spot\}/g,()=>pick(CONFIG.spots)).replace(/\{dish\}/g,()=>pick(CONFIG.dishes));
+const setLvl=()=>{$('lvl').textContent=nick()+" · LVL "+CONFIG.age};
+
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+let W,H,dpr;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;g.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+
+setLvl();
+$('intro').textContent=nick()+", "+CONFIG.bike+" is warmed up. The target is "+CONFIG.dishes.join(" / ")+". Catch it.";
+
+/* ---- sound (Web Audio, no files) ---- */
+let ac;
+function tone(f,d,type='square',v=.08,slide=0){
+  if(!ac)return;
+  const o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime;
+  o.type=type;o.frequency.setValueAtTime(f,t);
+  if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(40,f+slide),t+d);
+  a.gain.setValueAtTime(v,t);a.gain.exponentialRampToValueAtTime(.0001,t+d);
+  o.connect(a);a.connect(ac.destination);o.start(t);o.stop(t+d);
+}
+const sfx={
+  eat(){tone(660,.08,'square',.07);setTimeout(()=>tone(990,.1,'square',.07),70)},
+  hit(){tone(180,.3,'sawtooth',.12,-120)},
+  move(){tone(320,.04,'triangle',.05)},
+  win(){[523,659,784,1047,1319].forEach((f,i)=>setTimeout(()=>tone(f,.2,'square',.09),i*110))},
+  lose(){[400,320,240,160].forEach((f,i)=>setTimeout(()=>tone(f,.25,'sawtooth',.09),i*160))}
+};
+
+/* ---- game state ---- */
+const LANES=3,GOOD=['🍗','🌯','🍛','🍗','🌯','🍛'],BAD=['🚧','🐛','🛢️','🧱'];
+let st,items,parts,lane,px,shake,last,spawnT,tauntT;
+
+function reset(){
+  st={t:60,meter:0,score:0,run:false,combo:0};
+  items=[];parts=[];lane=1;px=laneX(1);shake=0;spawnT=0;tauntT=0;
+  $('fill').style.width='0';$('score').textContent='0';$('time').textContent='60';
+}
+const laneX=l=>W*(l+.5)/LANES;
+const py=()=>H*.8;
+
+function begin(){
+  if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+  if(ac&&ac.state==='suspended')ac.resume();
+  reset();setLvl();$('start').classList.add('hide');$('end').classList.add('hide');
+  st.run=true;last=performance.now();
+}
+$('go').onclick=begin;$('again').onclick=begin;
+
+function move(d){if(!st.run)return;const n=Math.max(0,Math.min(LANES-1,lane+d));if(n!==lane){lane=n;sfx.move()}}
+let sx=null,swiped=false;
+addEventListener('pointerdown',e=>{if(e.target.tagName==='BUTTON')return;sx=e.clientX;swiped=false});
+addEventListener('pointermove',e=>{
+  if(sx===null)return;const dx=e.clientX-sx;
+  if(Math.abs(dx)>30){move(dx<0?-1:1);sx=e.clientX;swiped=true}
+});
+addEventListener('pointerup',e=>{
+  if(sx===null)return;
+  if(!swiped)move(e.clientX<W/2?-1:1);
+  sx=null;
+});
+addEventListener('pointercancel',()=>{sx=null});
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a')move(-1);if(e.key==='ArrowRight'||e.key==='d')move(1)});
+
+function taunt(txt){
+  const el=$('taunt');el.textContent=txt;el.style.opacity=1;tauntT=1.3;
+}
+
+function confetti(n){
+  const cols=['#ff4f2e','#ffc83d','#35e0a1','#fff4d6','#7c5cff'];
+  for(let i=0;i<n;i++)parts.push({x:Math.random()*W,y:-20-Math.random()*H*.5,vx:(Math.random()-.5)*160,vy:120+Math.random()*260,r:Math.random()*6,vr:(Math.random()-.5)*10,c:cols[i%5],s:6+Math.random()*7,life:6});
+}
+function burst(x,y,col){for(let i=0;i<14;i++){const a=Math.random()*6.28,s=80+Math.random()*180;parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,r:0,vr:0,c:col,s:5,life:.5})}}
+
+function finish(won){
+  st.run=false;
+  $('end').classList.remove('hide');
+  if(won){
+    sfx.win();confetti(160);
+    $('endEmoji').textContent='🏆';
+    $('endTitle').textContent='Target caught';
+    $('endText').textContent=nick()+", you're "+CONFIG.age+" and still undefeated. Score: "+st.score+".";
+    $('reward').classList.remove('hide');
+    $('reward').innerHTML=fmt(CONFIG.reward)+"<br><br><span style='font-weight:600'>"+fmt(CONFIG.wish)+"</span>";
+    $('again').textContent='Play again';
+  }else{
+    sfx.lose();
+    $('endEmoji').textContent='😵';
+    $('endTitle').textContent='So close';
+    $('endText').textContent=nick()+', your chase meter stopped at '+Math.floor(st.meter)+'%. The '+pick(CONFIG.dishes)+' got away. Try again to unlock the surprise.';
+    $('reward').classList.add('hide');
+    $('again').textContent='Chase again';
+  }
+}
+
+function update(dt){
+  if(st.run){
+    st.t-=dt;
+    const prog=1-st.t/60;
+    const speed=(260+prog*300)*H/700;
+    spawnT-=dt;
+    if(spawnT<=0){
+      spawnT=.7-prog*.35+Math.random()*.15;
+      const good=Math.random()<.5;
+      items.push({lane:Math.floor(Math.random()*LANES),y:-40,good,e:(good?GOOD:BAD)[Math.floor(Math.random()*(good?GOOD.length:BAD.length))]});
+      if(Math.random()<.35)items.push({lane:Math.floor(Math.random()*LANES),y:-140,good:false,e:BAD[Math.floor(Math.random()*BAD.length)]});
+    }
+    px+=(laneX(lane)-px)*Math.min(1,dt*16);
+    for(const it of items){
+      it.y+=speed*dt;
+      if(!it.dead&&it.lane===lane&&Math.abs(it.y-py())<42){
+        it.dead=true;
+        const x=laneX(it.lane);
+        if(it.good){
+          st.combo++;st.meter=Math.min(100,st.meter+7+Math.min(st.combo,5));st.score+=10*st.combo;sfx.eat();setLvl();burst(x,it.y,'#ffc83d');
+        }else{
+          st.combo=0;st.meter=Math.max(0,st.meter-12);shake=.35;sfx.hit();burst(x,it.y,'#ff4f2e');
+          taunt(fmt(CONFIG.jokes[Math.floor(Math.random()*CONFIG.jokes.length)]));setLvl();
+          if(navigator.vibrate)navigator.vibrate(80);
+        }
+      }
+    }
+    items=items.filter(i=>!i.dead&&i.y<H+60);
+    $('time').textContent=Math.max(0,Math.ceil(st.t))+'s';
+    $('score').textContent=st.score;
+    $('fill').style.width=st.meter+'%';
+    if(st.meter>=100)finish(true);
+    else if(st.t<=0)finish(false);
+  }
+  shake=Math.max(0,shake-dt);
+  if(tauntT>0){tauntT-=dt;if(tauntT<=0)$('taunt').style.opacity=0}
+  for(const p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.r+=p.vr*dt;p.life-=dt}
+  parts=parts.filter(p=>p.life>0&&p.y<H+30);
+}
+
+let scroll=0;
+function draw(dt){
+  g.save();
+  if(shake>0)g.translate((Math.random()-.5)*14,(Math.random()-.5)*14);
+  g.fillStyle='#14102b';g.fillRect(-20,-20,W+40,H+40);
+  // road
+  const sp=st&&st.run?400:100;scroll=(scroll+sp*dt)%80;
+  g.strokeStyle='#ffffff22';g.lineWidth=3;g.setLineDash([36,44]);g.lineDashOffset=-scroll;
+  for(let i=1;i<LANES;i++){g.beginPath();g.moveTo(W*i/LANES,0);g.lineTo(W*i/LANES,H);g.stroke()}
+  g.setLineDash([]);
+  // target at the top, grows as you close in
+  const m=st?st.meter/100:0,ts=46+m*50;
+  g.font=ts+'px serif';g.textAlign='center';g.textBaseline='middle';
+  g.fillText('🎯',W/2,H*.13+Math.sin(performance.now()/200)*6);
+  if(st&&items){
+    g.font='42px serif';
+    for(const it of items)g.fillText(it.e,laneX(it.lane),it.y);
+    g.font='54px serif';
+    g.fillText('🏍️',px,py());
+  }
+  for(const p of parts){g.save();g.translate(p.x,p.y);g.rotate(p.r);g.fillStyle=p.c;g.fillRect(-p.s/2,-p.s/4,p.s,p.s/2);g.restore()}
+  g.restore();
+}
+
+reset();
+let prev=performance.now();
+function loop(now){
+  const dt=Math.min(.05,(now-prev)/1000);prev=now;
+  update(dt);draw(dt);requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
